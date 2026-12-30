@@ -131,9 +131,12 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
-    if (!isProduction)
+
+    // Demo accounts and a sample catalogue never belong in a production database.
+    // A deliberately public demo instance opts in with Seed__Enabled=true.
+    var seedDemoData = builder.Configuration.GetValue("Seed:Enabled", !isProduction);
+    if (seedDemoData)
     {
-        // Demo accounts and a sample catalogue never belong in a production database.
         await DbSeeder.SeedAsync(db);
     }
 }

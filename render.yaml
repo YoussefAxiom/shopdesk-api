@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: shopdesk-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Jwt__Key
+        generateValue: true
+      - key: Seed__Enabled
+        value: "true"
+      - key: Auth__AllowSelfRegistration
+        value: "false"
