@@ -55,11 +55,11 @@ dotnet restore
 dotnet run --project src/ShopDesk.Api
 ```
 
-The API starts on `http://localhost:5000` (or the port printed in the console), creates
+The API starts on `http://localhost:5180` (the port from `Properties/launchSettings.json`; pass `--urls` to change it), creates
 `shopdesk.db` on first run, applies the migration and seeds demo data.
 
-- Swagger UI: <http://localhost:5000/swagger>
-- Health check: <http://localhost:5000/health>
+- Swagger UI: <http://localhost:5180/swagger>
+- Health check: <http://localhost:5180/health>
 
 ### Seeded accounts (development only)
 
@@ -75,21 +75,21 @@ replace `Jwt:Key` in `appsettings.json` with a secret from your environment.
 
 ```bash
 # 1. get a token
-TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/login \
+TOKEN=$(curl -s -X POST http://localhost:5180/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@shopdesk.local","password":"Admin#12345"}' | jq -r .token)
 
 # 2. what is about to run out?
-curl -s http://localhost:5000/api/products/low-stock -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:5180/api/products/low-stock -H "Authorization: Bearer $TOKEN"
 
 # 3. create an order for two units of the first product
-PID=$(curl -s "http://localhost:5000/api/products?pageSize=1" -H "Authorization: Bearer $TOKEN" | jq -r '.items[0].id')
-curl -s -X POST http://localhost:5000/api/orders -H "Authorization: Bearer $TOKEN" \
+PID=$(curl -s "http://localhost:5180/api/products?pageSize=1" -H "Authorization: Bearer $TOKEN" | jq -r '.items[0].id')
+curl -s -X POST http://localhost:5180/api/orders -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d "{\"customerName\":\"Mona Hassan\",\"customerPhone\":\"01012345678\",\"items\":[{\"productId\":\"$PID\",\"quantity\":2}]}"
 
 # 4. mark it paid
-curl -s -X PATCH http://localhost:5000/api/orders/<order-id>/status -H "Authorization: Bearer $TOKEN" \
+curl -s -X PATCH http://localhost:5180/api/orders/<order-id>/status -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"status":"Paid"}'
 ```
 
