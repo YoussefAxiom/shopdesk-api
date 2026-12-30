@@ -199,6 +199,19 @@ docker build -t shopdesk-api .
 docker run -p 8080:8080 -e Jwt__Key="a-production-secret-at-least-32-characters" shopdesk-api
 ```
 
+## Deploy on Render (free tier)
+
+`render.yaml` describes a Docker web service with a generated JWT secret, the demo seed switched on
+and self-registration off, so a fresh deploy is usable immediately:
+
+```bash
+# in the Render dashboard: New -> Blueprint -> pick this repository
+```
+
+Free instances sleep after inactivity and their disk is ephemeral, so the SQLite database resets on
+restart. That is acceptable for a demo because the seed runs at startup; a real shop needs a managed
+database and a persistent plan.
+
 ## Configuration
 
 | Setting | Default | Notes |
@@ -207,6 +220,9 @@ docker run -p 8080:8080 -e Jwt__Key="a-production-secret-at-least-32-characters"
 | `Jwt:Issuer` / `Jwt:Audience` | `shopdesk-api` / `shopdesk-clients` | Token validation |
 | `Jwt:Key` | dev key in `appsettings.json` | **Must be replaced**; at least 32 characters |
 | `Jwt:ExpiryMinutes` | `60` | Token lifetime |
+| `Auth:AllowSelfRegistration` | `true` in development, `false` in production | Whether `POST /api/auth/register` is open |
+| `Seed:Enabled` | `true` outside production | Seed demo accounts and products |
+| `Cors:AllowedOrigins` | empty | Origins allowed in production |
 
 ## Roadmap
 
