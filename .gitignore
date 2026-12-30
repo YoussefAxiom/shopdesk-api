@@ -1,0 +1,29 @@
+## .NET build output
+bin/
+obj/
+out/
+artifacts/
+
+## Local database (created on first run)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+## IDE and user files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+## Test and coverage output
+TestResults/
+coverage*.xml
+coverage*.json
+*.trx
+
+## OS noise
+.DS_Store
+Thumbs.db

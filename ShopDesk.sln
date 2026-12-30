@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{B34C0499-A24D-460D-B7CC-A7620FD8C646}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ShopDesk.Api", "src\ShopDesk.Api\ShopDesk.Api.csproj", "{3F639CE3-D66D-4C8B-B8A4-1B487C68ACBA}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{D49AC713-3799-43A1-BC42-73FBA5D9D969}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ShopDesk.Api.Tests", "tests\ShopDesk.Api.Tests\ShopDesk.Api.Tests.csproj", "{484A9ED9-66E4-434E-95ED-7198A22969E0}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{3F639CE3-D66D-4C8B-B8A4-1B487C68ACBA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3F639CE3-D66D-4C8B-B8A4-1B487C68ACBA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3F639CE3-D66D-4C8B-B8A4-1B487C68ACBA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3F639CE3-D66D-4C8B-B8A4-1B487C68ACBA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{484A9ED9-66E4-434E-95ED-7198A22969E0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{484A9ED9-66E4-434E-95ED-7198A22969E0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{484A9ED9-66E4-434E-95ED-7198A22969E0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{484A9ED9-66E4-434E-95ED-7198A22969E0}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{3F639CE3-D66D-4C8B-B8A4-1B487C68ACBA} = {B34C0499-A24D-460D-B7CC-A7620FD8C646}
+		{484A9ED9-66E4-434E-95ED-7198A22969E0} = {D49AC713-3799-43A1-BC42-73FBA5D9D969}
+	EndGlobalSection
+EndGlobal

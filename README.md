@@ -1,0 +1,197 @@
+# ShopDesk API
+
+Inventory and order management API for small shops, built with ASP.NET Core 8, EF Core and SQLite.
+JWT authentication, product CRUD with a real low-stock workflow, an order lifecycle with an explicit
+state machine, and an integration test suite that runs the whole HTTP pipeline.
+
+![Swagger UI](docs/screenshots/swagger-ui.png)
+
+## Why this exists
+
+Small shops (grocery, pharmacy, hardware) usually track stock in a notebook or a spreadsheet. The
+questions that cost them money are always the same: *what is about to run out*, *what did this
+customer order*, and *did we already ship it*. ShopDesk answers those three questions with a small,
+boring API that a phone app or a Google Sheet add-on can call.
+
+## Features
+
+- **JWT authentication** - register, login, and a `me` endpoint. Passwords are hashed with
+  ASP.NET Core Identity's `PasswordHasher` (PBKDF2, 100k iterations), never stored in plain text.
+- **Role-based authorization** - every authenticated user can work with products and orders;
+  only `Admin` can deactivate a product.
+- **Product catalogue** - create, read, update, deactivate, search by name or SKU, filter by
+  category, page through results, and list everything at or below its own low-stock threshold.
+- **Orders** - multi-line orders that validate stock, snapshot the price at the time of sale,
+  decrement inventory and compute the total on the server.
+- **Order lifecycle** - `Pending -> Paid -> Shipped` and `Pending/Paid -> Cancelled`. Illegal
+  transitions are rejected with `409`, and cancelling returns the stock to the shelf.
+- **Consistent error shape** - RFC 7807 `ProblemDetails` for every failure, with a human-readable
+  `detail` that says what to fix.
+- **Swagger UI** with a bearer-token `Authorize` button.
+- **24 integration tests** that boot the real pipeline against in-memory SQLite.
+
+## Tech stack
+
+| Layer | Choice |
+| --- | --- |
+| Runtime | .NET 8 (ASP.NET Core Web API) |
+| Data | EF Core 8 + SQLite, code-first migrations |
+| Auth | JWT bearer tokens (`Microsoft.AspNetCore.Authentication.JwtBearer`) |
+| Docs | Swashbuckle / OpenAPI 3 |
+| Tests | xUnit + `WebApplicationFactory` + SQLite in-memory |
+
+SQLite keeps the project runnable with one command and no external service. The data layer is plain
+EF Core, so moving to PostgreSQL or SQL Server means changing the provider and one connection string.
+
+## Quick start
+
+Requirements: [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+
+```bash
+git clone <your-repo-url> shopdesk-api
+cd shopdesk-api
+
+dotnet restore
+dotnet run --project src/ShopDesk.Api
+```
+
+The API starts on `http://localhost:5000` (or the port printed in the console), creates
+`shopdesk.db` on first run, applies the migration and seeds demo data.
+
+- Swagger UI: <http://localhost:5000/swagger>
+- Health check: <http://localhost:5000/health>
+
+### Seeded accounts (development only)
+
+| Email | Password | Role |
+| --- | --- | --- |
+| `admin@shopdesk.local` | `Admin#12345` | Admin |
+| `staff@shopdesk.local` | `Staff#12345` | Staff |
+
+These exist so the API is usable immediately. Change or remove them before any real deployment, and
+replace `Jwt:Key` in `appsettings.json` with a secret from your environment.
+
+## Try it in 60 seconds
+
+```bash
+# 1. get a token
+TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@shopdesk.local","password":"Admin#12345"}' | jq -r .token)
+
+# 2. what is about to run out?
+curl -s http://localhost:5000/api/products/low-stock -H "Authorization: Bearer $TOKEN"
+
+# 3. create an order for two units of the first product
+PID=$(curl -s "http://localhost:5000/api/products?pageSize=1" -H "Authorization: Bearer $TOKEN" | jq -r '.items[0].id')
+curl -s -X POST http://localhost:5000/api/orders -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"customerName\":\"Mona Hassan\",\"customerPhone\":\"01012345678\",\"items\":[{\"productId\":\"$PID\",\"quantity\":2}]}"
+
+# 4. mark it paid
+curl -s -X PATCH http://localhost:5000/api/orders/<order-id>/status -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"status":"Paid"}'
+```
+
+Verified output from a local run:
+
+```json
+{"orderNumber":"ORD-20261230-0001","total":149,"status":"Pending","next":["Paid","Cancelled"]}
+```
+
+## Endpoints
+
+| Method | Route | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | anonymous | Liveness probe |
+| `POST` | `/api/auth/register` | anonymous | Create a Staff account, returns a JWT |
+| `POST` | `/api/auth/login` | anonymous | Exchange credentials for a JWT |
+| `GET` | `/api/auth/me` | bearer | Current user profile |
+| `GET` | `/api/products` | bearer | List with `search`, `category`, `lowStock`, `includeInactive`, `page`, `pageSize` |
+| `GET` | `/api/products/low-stock` | bearer | Products at or below their threshold |
+| `GET` | `/api/products/{id}` | bearer | Single product |
+| `POST` | `/api/products` | bearer | Create a product |
+| `PUT` | `/api/products/{id}` | bearer | Update a product |
+| `DELETE` | `/api/products/{id}` | bearer + Admin | Deactivate a product |
+| `GET` | `/api/orders` | bearer | List with `status`, `page`, `pageSize` |
+| `GET` | `/api/orders/{id}` | bearer | Single order with its lines |
+| `POST` | `/api/orders` | bearer | Create an order (validates stock, decrements it) |
+| `PATCH` | `/api/orders/{id}/status` | bearer | Move an order through its lifecycle |
+
+## Tests
+
+```bash
+dotnet test
+```
+
+```
+Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24
+```
+
+The suite is integration-level on purpose: each test sends real HTTP requests through the real
+middleware pipeline, against a private SQLite in-memory database. Covered:
+
+- registration, duplicate email (`409`), weak password (`400`), wrong password (`401`), missing token (`401`)
+- product create/update, duplicate SKU (`409`), negative price (`400`), low-stock filter
+- staff blocked from delete (`403`), admin deactivation hides the product from the default list
+- order total computation, stock decrement, duplicate line merging
+- insufficient stock (`400`) leaves inventory untouched
+- cancel restores stock, illegal transition (`409`), unknown status (`400`), status filtering
+
+## Design decisions worth knowing
+
+- **Money is stored as integer minor units** (piastres/cents) through an EF value converter, so
+  SQLite never rounds a price and totals stay exact. The C# model still works with `decimal`.
+- **Timestamps are stored as UTC ticks.** SQLite cannot `ORDER BY` a `DateTimeOffset` column; storing
+  ticks keeps sorting and comparisons in SQL correct instead of falling back to client-side sorting.
+- **Prices are snapshotted on the order line.** Changing a product price later never rewrites
+  yesterday's invoice.
+- **Products are deactivated, not deleted.** Order history references products, and a hard delete
+  would break past orders.
+- **The order state machine is explicit** (`Domain/OrderStatusTransitions.cs`) instead of a free-form
+  status string, which is the bug that ships a cancelled order.
+- **Stock moves inside the same `SaveChanges` as the order**, so an order and its inventory effect
+  cannot disagree.
+
+## Project structure
+
+```
+shopdesk-api/
+├── src/ShopDesk.Api/
+│   ├── Auth/            JWT options and token service
+│   ├── Contracts/       request/response DTOs with validation
+│   ├── Controllers/     auth, products, orders
+│   ├── Data/            DbContext, seeder, value converters
+│   ├── Domain/          entities and the order state machine
+│   ├── Migrations/      EF Core code-first migration
+│   └── Program.cs       composition root, auth, Swagger, startup migration
+├── tests/ShopDesk.Api.Tests/
+│   ├── ApiFactory.cs    WebApplicationFactory with in-memory SQLite
+│   ├── AuthTests.cs
+│   ├── ProductsTests.cs
+│   └── OrdersTests.cs
+└── docs/screenshots/
+```
+
+## Docker
+
+```bash
+docker build -t shopdesk-api .
+docker run -p 8080:8080 -e Jwt__Key="a-production-secret-at-least-32-characters" shopdesk-api
+```
+
+## Configuration
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `ConnectionStrings:Default` | `Data Source=shopdesk.db` | Any EF Core SQLite connection string |
+| `Jwt:Issuer` / `Jwt:Audience` | `shopdesk-api` / `shopdesk-clients` | Token validation |
+| `Jwt:Key` | dev key in `appsettings.json` | **Must be replaced**; at least 32 characters |
+| `Jwt:ExpiryMinutes` | `60` | Token lifetime |
+
+## Roadmap
+
+- Refresh tokens and logout (current tokens simply expire)
+- Optimistic concurrency on stock (`RowVersion`) for two cashiers selling the last unit at once
+- Per-shop multi-tenancy
+- A tiny HTML admin page for shop owners who will not use Swagger
