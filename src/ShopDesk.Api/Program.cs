@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -23,7 +24,24 @@ if (string.IsNullOrWhiteSpace(jwtOptions.Key) || jwtOptions.Key.Length < 32)
     throw new InvalidOperationException("Jwt:Key must be at least 32 characters long.");
 }
 
+var isProduction = builder.Environment.IsProduction();
+var isTesting = builder.Environment.IsEnvironment("Testing");
+
+// The key shipped in appsettings.json is a development placeholder. Refusing to
+// start in Production with it beats silently signing tokens with a public secret.
+if (isProduction && jwtOptions.Key.Contains("change-me", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException(
+        "Jwt:Key is still the development placeholder. Set a real secret (at least 32 characters) before running in Production.");
+}
+
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.AddSingleton(new AuthOptions
+{
+    // A public shop API should not let strangers create accounts that can read
+    // every order. Open registration is a development convenience only.
+    AllowSelfRegistration = builder.Configuration.GetValue("Auth:AllowSelfRegistration", !isProduction)
+});
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<IPasswordHasher<AppUser>, PasswordHasher<AppUser>>();
 
@@ -52,9 +70,34 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("AdminOnly", policy => policy.RequireRole(Roles.Admin));
 });
 
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
 builder.Services.AddCors(options =>
 {
-    options.AddDefaultPolicy(policy => policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+    options.AddDefaultPolicy(policy =>
+    {
+        if (isProduction)
+        {
+            // No wildcard in production: only origins an operator listed explicitly.
+            policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod();
+        }
+        else
+        {
+            policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+        }
+    });
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = isTesting ? 1000 : 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 
 builder.Services.AddSwaggerGen(options =>
@@ -88,7 +131,11 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
-    await DbSeeder.SeedAsync(db);
+    if (!isProduction)
+    {
+        // Demo accounts and a sample catalogue never belong in a production database.
+        await DbSeeder.SeedAsync(db);
+    }
 }
 
 app.UseSwagger();
@@ -98,7 +145,9 @@ app.UseSwaggerUI(options =>
     options.DocumentTitle = "ShopDesk API";
 });
 
+app.UseExceptionHandler();
 app.UseCors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

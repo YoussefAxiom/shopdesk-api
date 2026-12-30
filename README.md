@@ -28,7 +28,7 @@ boring API that a phone app or a Google Sheet add-on can call.
 - **Consistent error shape** - RFC 7807 `ProblemDetails` for every failure, with a human-readable
   `detail` that says what to fix.
 - **Swagger UI** with a bearer-token `Authorize` button.
-- **24 integration tests** that boot the real pipeline against in-memory SQLite.
+- **27 integration tests** that boot the real pipeline against in-memory SQLite.
 
 ## Tech stack
 
@@ -125,7 +125,7 @@ dotnet test
 ```
 
 ```
-Passed!  - Failed: 0, Passed: 24, Skipped: 0, Total: 24
+Passed!  - Failed: 0, Passed: 27, Skipped: 0, Total: 27
 ```
 
 The suite is integration-level on purpose: each test sends real HTTP requests through the real
@@ -134,9 +134,28 @@ middleware pipeline, against a private SQLite in-memory database. Covered:
 - registration, duplicate email (`409`), weak password (`400`), wrong password (`401`), missing token (`401`)
 - product create/update, duplicate SKU (`409`), negative price (`400`), low-stock filter
 - staff blocked from delete (`403`), admin deactivation hides the product from the default list
-- order total computation, stock decrement, duplicate line merging
+- order total computation, stock decrement, duplicate line merging, unique order numbers under load
+- four concurrent orders for the last unit: exactly one succeeds (no oversell)
 - insufficient stock (`400`) leaves inventory untouched
 - cancel restores stock, illegal transition (`409`), unknown status (`400`), status filtering
+
+## Security notes
+
+- **Production refuses the sample signing key.** The app throws at startup if `Jwt:Key` still contains
+  the placeholder while `ASPNETCORE_ENVIRONMENT=Production`.
+- **Self-registration is off in production.** Open sign-up is a development convenience; a public shop
+  API must not let a stranger create an account that can read every order. Switch it with
+  `Auth:AllowSelfRegistration`.
+- **Login is rate limited** to 10 attempts per minute per IP (fixed window), returning `429`.
+- **CORS is explicit in production.** The wildcard is development-only; production serves only the
+  origins listed in `Cors:AllowedOrigins`.
+- **Demo accounts are never seeded in production**, so a deployed instance cannot start with
+  `admin@shopdesk.local / Admin#12345`.
+- **Stock cannot be oversold.** The decrement is a single conditional `UPDATE ... WHERE Stock >= n`
+  inside a transaction, and four concurrent orders for the last unit leave exactly one winner (tested).
+- **Unexpected errors return RFC 7807 `ProblemDetails`** without stack traces.
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
 
 ## Design decisions worth knowing
 

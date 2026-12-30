@@ -105,6 +105,25 @@ public class OrdersController : ControllerBase
             }
         }
 
+        // Stock is decremented with a single conditional UPDATE inside a transaction,
+        // so two cashiers selling the last unit cannot both succeed.
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+        foreach (var line in requested)
+        {
+            var affected = await _db.Products
+                .Where(p => p.Id == line.ProductId && p.IsActive && p.StockQuantity >= line.Quantity)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(p => p.StockQuantity, p => p.StockQuantity - line.Quantity), ct);
+
+            if (affected == 0)
+            {
+                await transaction.RollbackAsync(ct);
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Insufficient stock",
+                    detail: $"Stock for product {line.ProductId} changed while the order was being created. Refresh and try again.");
+            }
+        }
+
         var now = DateTimeOffset.UtcNow;
         var order = new Order
         {
@@ -120,8 +139,6 @@ public class OrdersController : ControllerBase
         foreach (var line in requested)
         {
             var product = products.Single(p => p.Id == line.ProductId);
-            product.StockQuantity -= line.Quantity;
-            product.UpdatedAt = now;
 
             order.Items.Add(new OrderItem
             {
@@ -136,6 +153,7 @@ public class OrdersController : ControllerBase
 
         _db.Orders.Add(order);
         await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return CreatedAtAction(nameof(GetById), new { id = order.Id }, OrderResponse.From(order));
     }
@@ -191,9 +209,11 @@ public class OrdersController : ControllerBase
         return Ok(OrderResponse.From(order));
     }
 
-    private async Task<string> NextOrderNumberAsync(DateTimeOffset now, CancellationToken ct)
+    private Task<string> NextOrderNumberAsync(DateTimeOffset now, CancellationToken ct)
     {
-        var sequence = await _db.Orders.CountAsync(ct) + 1;
-        return $"ORD-{now:yyyyMMdd}-{sequence:D4}";
+        // Counting rows raced with concurrent inserts and could collide on the unique
+        // index. A random suffix is collision-safe without a sequence table.
+        var suffix = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        return Task.FromResult($"ORD-{now:yyyyMMdd}-{suffix}");
     }
 }

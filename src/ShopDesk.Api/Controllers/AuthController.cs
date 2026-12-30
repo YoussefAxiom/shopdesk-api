@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using ShopDesk.Api.Auth;
 using ShopDesk.Api.Contracts;
@@ -11,17 +12,23 @@ namespace ShopDesk.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
+[EnableRateLimiting("auth")]
 public class AuthController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly TokenService _tokens;
     private readonly IPasswordHasher<AppUser> _hasher;
+    private readonly AuthOptions _options;
+    private readonly IConfiguration _configuration;
 
-    public AuthController(AppDbContext db, TokenService tokens, IPasswordHasher<AppUser> hasher)
+    public AuthController(AppDbContext db, TokenService tokens, IPasswordHasher<AppUser> hasher,
+        AuthOptions options, IConfiguration configuration)
     {
         _db = db;
         _tokens = tokens;
         _hasher = hasher;
+        _options = options;
+        _configuration = configuration;
     }
 
     /// <summary>Creates a Staff account and returns a signed JWT.</summary>
@@ -31,6 +38,13 @@ public class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request, CancellationToken ct)
     {
+        // Read per request so an operator (or a test) can change the switch without a rebuild.
+        if (!_configuration.GetValue("Auth:AllowSelfRegistration", _options.AllowSelfRegistration))
+        {
+            return Problem(statusCode: StatusCodes.Status403Forbidden, title: "Self-registration is disabled",
+                detail: "An administrator has to create accounts for this deployment.");
+        }
+
         var email = request.Email.Trim().ToLowerInvariant();
 
         if (await _db.Users.AnyAsync(u => u.Email == email, ct))

@@ -16,7 +16,7 @@ namespace ShopDesk.Api.Tests;
 /// Boots the real API pipeline against a private in-memory SQLite database, so every
 /// test exercises the same middleware, auth and EF configuration as production.
 /// </summary>
-public sealed class ApiFactory : WebApplicationFactory<Program>
+public class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly SqliteConnection _connection = new("DataSource=:memory:");
 
