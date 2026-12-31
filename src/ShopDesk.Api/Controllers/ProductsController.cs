@@ -90,6 +90,7 @@ public class ProductsController : ControllerBase
 
     /// <summary>Creates a product. SKUs are unique across the catalogue.</summary>
     [HttpPost]
+    [Authorize(Policy = "WriteAccess")]
     [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ProductResponse>> Create(CreateProductRequest request, CancellationToken ct)
@@ -113,13 +114,29 @@ public class ProductsController : ControllerBase
         };
 
         _db.Products.Add(product);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Two requests can pass the AnyAsync check at the same instant. The unique
+            // index on Sku is what really decides, so the loser answers 409 as well
+            // instead of leaking a 500 to the caller.
+            _db.Entry(product).State = EntityState.Detached;
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: "Duplicate SKU",
+                detail: $"A product with SKU {sku} already exists.");
+        }
 
         return CreatedAtAction(nameof(GetById), new { id = product.Id }, ProductResponse.From(product));
     }
 
-    /// <summary>Replaces the editable fields of a product. The SKU cannot change.</summary>
+    /// <summary>
+    /// Replaces the editable fields of a product. The SKU cannot change, and neither
+    /// can the activation state: that has its own admin-only endpoints.
+    /// </summary>
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = "WriteAccess")]
     [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ProductResponse>> Update(Guid id, UpdateProductRequest request, CancellationToken ct)
@@ -135,7 +152,6 @@ public class ProductsController : ControllerBase
         product.Price = decimal.Round(request.Price, 2);
         product.StockQuantity = request.StockQuantity;
         product.LowStockThreshold = request.LowStockThreshold;
-        product.IsActive = request.IsActive;
         product.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync(ct);
@@ -163,5 +179,39 @@ public class ProductsController : ControllerBase
         await _db.SaveChangesAsync(ct);
 
         return NoContent();
+    }
+
+    /// <summary>Puts a deactivated product back on the shelf. Admin only.</summary>
+    [HttpPost("{id:guid}/activate")]
+    [Authorize(Policy = "AdminOnly")]
+    [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public Task<ActionResult<ProductResponse>> Activate(Guid id, CancellationToken ct) =>
+        SetActiveAsync(id, isActive: true, ct);
+
+    /// <summary>Takes a product off the shelf without deleting it. Admin only.</summary>
+    [HttpPost("{id:guid}/deactivate")]
+    [Authorize(Policy = "AdminOnly")]
+    [ProducesResponseType(typeof(ProductResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public Task<ActionResult<ProductResponse>> Deactivate(Guid id, CancellationToken ct) =>
+        SetActiveAsync(id, isActive: false, ct);
+
+    private async Task<ActionResult<ProductResponse>> SetActiveAsync(Guid id, bool isActive, CancellationToken ct)
+    {
+        var product = await _db.Products.SingleOrDefaultAsync(p => p.Id == id, ct);
+        if (product is null)
+        {
+            return NotFound();
+        }
+
+        if (product.IsActive != isActive)
+        {
+            product.IsActive = isActive;
+            product.UpdatedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+        }
+
+        return Ok(ProductResponse.From(product));
     }
 }

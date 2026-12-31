@@ -88,8 +88,7 @@ public class ProductsTests : IClassFixture<ApiFactory>
             Category = "Household",
             Price = 12.75m,
             StockQuantity = 2,
-            LowStockThreshold = 3,
-            IsActive = true
+            LowStockThreshold = 3
         });
 
         response.EnsureSuccessStatusCode();
@@ -112,6 +111,100 @@ public class ProductsTests : IClassFixture<ApiFactory>
 
         Assert.Contains(items!, p => p.Id == low.Id);
         Assert.DoesNotContain(items!, p => p.Id == healthy.Id);
+    }
+
+    [Fact]
+    public async Task Update_cannot_change_the_activation_state()
+    {
+        var staff = await _factory.AsStaffAsync();
+        var product = await staff.CreateProductAsync();
+
+        // A stale or hand-written client may still send IsActive; it must be ignored.
+        var response = await staff.PutAsJsonAsync($"/api/products/{product.Id}", new
+        {
+            Name = "Renamed while active",
+            Category = "Test",
+            Price = 11m,
+            StockQuantity = 4,
+            LowStockThreshold = 2,
+            IsActive = false
+        });
+
+        response.EnsureSuccessStatusCode();
+        var updated = await response.Content.ReadFromJsonAsync<ProductResponse>(TestSupport.Json);
+        Assert.True(updated!.IsActive);
+    }
+
+    [Fact]
+    public async Task Admin_can_reactivate_a_deactivated_product()
+    {
+        var admin = await _factory.AsAdminAsync();
+        var product = await admin.CreateProductAsync();
+
+        var deactivated = await admin.PostAsync($"/api/products/{product.Id}/deactivate", null);
+        deactivated.EnsureSuccessStatusCode();
+        var afterDeactivate = await deactivated.Content.ReadFromJsonAsync<ProductResponse>(TestSupport.Json);
+        Assert.False(afterDeactivate!.IsActive);
+
+        var reactivated = await admin.PostAsync($"/api/products/{product.Id}/activate", null);
+        reactivated.EnsureSuccessStatusCode();
+        var afterActivate = await reactivated.Content.ReadFromJsonAsync<ProductResponse>(TestSupport.Json);
+        Assert.True(afterActivate!.IsActive);
+    }
+
+    [Fact]
+    public async Task Staff_cannot_change_the_activation_state_through_the_admin_endpoints()
+    {
+        var staff = await _factory.AsStaffAsync();
+        var product = await staff.CreateProductAsync();
+
+        var response = await staff.PostAsync($"/api/products/{product.Id}/deactivate", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_read_only_viewer_can_read_but_cannot_write()
+    {
+        var admin = await _factory.AsAdminAsync();
+        var product = await admin.CreateProductAsync(price: 15m, stock: 6);
+
+        var viewer = await _factory.AsViewerAsync();
+
+        var list = await viewer.GetAsync("/api/products");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+
+        var create = await viewer.PostAsJsonAsync("/api/products", new CreateProductRequest
+        {
+            Sku = TestSupport.NewSku(),
+            Name = "Viewer product",
+            Price = 5m,
+            StockQuantity = 1
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
+
+        var update = await viewer.PutAsJsonAsync($"/api/products/{product.Id}", new UpdateProductRequest
+        {
+            Name = "Viewer renamed",
+            Price = 16m,
+            StockQuantity = 6
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, update.StatusCode);
+
+        var deactivate = await viewer.DeleteAsync($"/api/products/{product.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, deactivate.StatusCode);
+
+        var order = await viewer.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            CustomerName = "Viewer",
+            CustomerPhone = "01000000000",
+            Items = new List<CreateOrderItem> { new() { ProductId = product.Id, Quantity = 1 } }
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, order.StatusCode);
+
+        // The stock is untouched by every refused call above.
+        var refreshed = await admin.GetFromJsonAsync<ProductResponse>($"/api/products/{product.Id}", TestSupport.Json);
+        Assert.Equal(6, refreshed!.StockQuantity);
     }
 
     [Fact]

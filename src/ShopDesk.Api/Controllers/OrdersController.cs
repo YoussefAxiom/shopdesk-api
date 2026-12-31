@@ -69,6 +69,7 @@ public class OrdersController : ControllerBase
     /// decrements inventory and stores the computed total.
     /// </summary>
     [HttpPost]
+    [Authorize(Policy = "WriteAccess")]
     [ProducesResponseType(typeof(OrderResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<OrderResponse>> Create(CreateOrderRequest request, CancellationToken ct)
@@ -163,6 +164,7 @@ public class OrdersController : ControllerBase
     /// <see cref="OrderStatusTransitions"/> are accepted; cancelling puts the stock back.
     /// </summary>
     [HttpPatch("{id:guid}/status")]
+    [Authorize(Policy = "WriteAccess")]
     [ProducesResponseType(typeof(OrderResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -175,7 +177,7 @@ public class OrdersController : ControllerBase
                 detail: $"Status must be one of: {string.Join(", ", Enum.GetNames<OrderStatus>())}.");
         }
 
-        var order = await _db.Orders.Include(o => o.Items).SingleOrDefaultAsync(o => o.Id == id, ct);
+        var order = await _db.Orders.AsNoTracking().Include(o => o.Items).SingleOrDefaultAsync(o => o.Id == id, ct);
         if (order is null)
         {
             return NotFound();
@@ -187,26 +189,44 @@ public class OrdersController : ControllerBase
                 detail: $"An order cannot move from {order.Status} to {target}. Allowed next states: {(OrderStatusTransitions.NextStates(order.Status).Count == 0 ? "none" : string.Join(", ", OrderStatusTransitions.NextStates(order.Status)))}.");
         }
 
+        var from = order.Status;
+        var now = DateTimeOffset.UtcNow;
+
+        // Same shape as order creation: the move is a single conditional UPDATE, so the
+        // request that finds the order in the status it just read is the only one that
+        // wins. Two concurrent cancellations therefore return the stock to the shelf
+        // once, and the loser gets 409 instead of a second refund.
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+        var moved = await _db.Orders
+            .Where(o => o.Id == id && o.Status == from)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(o => o.Status, target)
+                .SetProperty(o => o.UpdatedAt, now), ct);
+
+        if (moved == 0)
+        {
+            await transaction.RollbackAsync(ct);
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: "Order changed",
+                detail: $"Order {order.OrderNumber} was updated by another request. Refresh and try again.");
+        }
+
         if (target == OrderStatus.Cancelled)
         {
-            var productIds = order.Items.Select(i => i.ProductId).ToList();
-            var products = await _db.Products.Where(p => productIds.Contains(p.Id)).ToListAsync(ct);
             foreach (var item in order.Items)
             {
-                var product = products.SingleOrDefault(p => p.Id == item.ProductId);
-                if (product is not null)
-                {
-                    product.StockQuantity += item.Quantity;
-                    product.UpdatedAt = DateTimeOffset.UtcNow;
-                }
+                await _db.Products
+                    .Where(p => p.Id == item.ProductId)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(p => p.StockQuantity, p => p.StockQuantity + item.Quantity)
+                        .SetProperty(p => p.UpdatedAt, now), ct);
             }
         }
 
-        order.Status = target;
-        order.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
-        return Ok(OrderResponse.From(order));
+        var updated = await _db.Orders.AsNoTracking().Include(o => o.Items).SingleAsync(o => o.Id == id, ct);
+        return Ok(OrderResponse.From(updated));
     }
 
     private Task<string> NextOrderNumberAsync(DateTimeOffset now, CancellationToken ct)

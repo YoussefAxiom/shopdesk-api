@@ -17,8 +17,10 @@ boring API that a phone app or a Google Sheet add-on can call.
 
 - **JWT authentication** - register, login, and a `me` endpoint. Passwords are hashed with
   ASP.NET Core Identity's `PasswordHasher` (PBKDF2, 100k iterations), never stored in plain text.
-- **Role-based authorization** - every authenticated user can work with products and orders;
-  only `Admin` can deactivate a product.
+- **Role-based authorization** - three roles with one job each: `Viewer` reads (the public demo
+  account), `Staff` also creates products and orders, and `Admin` is the only role that can take a
+  product off the shelf or put it back. Writes are guarded by an explicit `WriteAccess` policy, not
+  by "any logged-in user".
 - **Product catalogue** - create, read, update, deactivate, search by name or SKU, filter by
   category, page through results, and list everything at or below its own low-stock threshold.
 - **Orders** - multi-line orders that validate stock, snapshot the price at the time of sale,
@@ -28,7 +30,7 @@ boring API that a phone app or a Google Sheet add-on can call.
 - **Consistent error shape** - RFC 7807 `ProblemDetails` for every failure, with a human-readable
   `detail` that says what to fix.
 - **Swagger UI** with a bearer-token `Authorize` button.
-- **27 integration tests** that boot the real pipeline against in-memory SQLite.
+- **TTESTCOUNT integration tests** that boot the real pipeline against in-memory SQLite.
 
 ## Tech stack
 
@@ -61,23 +63,23 @@ The API starts on `http://localhost:5180` (the port from `Properties/launchSetti
 - Swagger UI: <http://localhost:5180/swagger>
 - Health check: <http://localhost:5180/health>
 
-### Seeded accounts (development only)
+### Accounts
 
-| Email | Password | Role |
-| --- | --- | --- |
-| `admin@shopdesk.local` | `Admin#12345` | Admin |
-| `staff@shopdesk.local` | `Staff#12345` | Staff |
+The seeder creates a demo admin, a demo staff account and a read-only viewer **for local development
+only**, with the credentials defined in `src/ShopDesk.Api/Data/DbSeeder.cs`. They are never written
+into a production database (see [Deploy on Render](#deploy-on-render-free-tier)), so they cannot be
+used against a deployed instance.
 
-These exist so the API is usable immediately. Change or remove them before any real deployment, and
-replace `Jwt:Key` in `appsettings.json` with a secret from your environment.
+Sign in locally with the admin account from that file, and replace `Jwt:Key` in `appsettings.json`
+with a secret from your environment.
 
 ## Try it in 60 seconds
 
 ```bash
-# 1. get a token
+# 1. get a token (use the demo admin credentials from DbSeeder.cs)
 TOKEN=$(curl -s -X POST http://localhost:5180/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@shopdesk.local","password":"Admin#12345"}' | jq -r .token)
+  -d "{\"email\":\"$SHOPDESK_EMAIL\",\"password\":\"$SHOPDESK_PASSWORD\"}" | jq -r .token)
 
 # 2. what is about to run out?
 curl -s http://localhost:5180/api/products/low-stock -H "Authorization: Bearer $TOKEN"
@@ -110,13 +112,18 @@ Verified output from a local run:
 | `GET` | `/api/products` | bearer | List with `search`, `category`, `lowStock`, `includeInactive`, `page`, `pageSize` |
 | `GET` | `/api/products/low-stock` | bearer | Products at or below their threshold |
 | `GET` | `/api/products/{id}` | bearer | Single product |
-| `POST` | `/api/products` | bearer | Create a product |
-| `PUT` | `/api/products/{id}` | bearer | Update a product |
-| `DELETE` | `/api/products/{id}` | bearer + Admin | Deactivate a product |
+| `POST` | `/api/products` | bearer + Staff/Admin | Create a product |
+| `PUT` | `/api/products/{id}` | bearer + Staff/Admin | Update a product (activation state is not editable here) |
+| `POST` | `/api/products/{id}/activate` | bearer + Admin | Put a deactivated product back on the shelf |
+| `POST` | `/api/products/{id}/deactivate` | bearer + Admin | Take a product off the shelf |
+| `DELETE` | `/api/products/{id}` | bearer + Admin | Deactivate a product (soft delete) |
 | `GET` | `/api/orders` | bearer | List with `status`, `page`, `pageSize` |
 | `GET` | `/api/orders/{id}` | bearer | Single order with its lines |
-| `POST` | `/api/orders` | bearer | Create an order (validates stock, decrements it) |
-| `PATCH` | `/api/orders/{id}/status` | bearer | Move an order through its lifecycle |
+| `POST` | `/api/orders` | bearer + Staff/Admin | Create an order (validates stock, decrements it) |
+| `PATCH` | `/api/orders/{id}/status` | bearer + Staff/Admin | Move an order through its lifecycle |
+
+Every `GET` needs a bearer token; a `Viewer` token can call those and nothing else, and gets `403`
+on every write.
 
 ## Tests
 
@@ -125,7 +132,7 @@ dotnet test
 ```
 
 ```
-Passed!  - Failed: 0, Passed: 27, Skipped: 0, Total: 27
+Passed!  - Failed: 0, Passed: TTESTCOUNT, Skipped: 0, Total: TTESTCOUNT
 ```
 
 The suite is integration-level on purpose: each test sends real HTTP requests through the real
@@ -138,6 +145,10 @@ middleware pipeline, against a private SQLite in-memory database. Covered:
 - four concurrent orders for the last unit: exactly one succeeds (no oversell)
 - insufficient stock (`400`) leaves inventory untouched
 - cancel restores stock, illegal transition (`409`), unknown status (`400`), status filtering
+- four concurrent cancellations of one order return the stock exactly once (one `200`, three `409`)
+- a read-only viewer can read and is refused (`403`) on every write path
+- activation state cannot be changed through `PUT`, and the admin-only activate/deactivate pair works
+- production seeding modes: development accounts, public demo (no write account survives), and none
 
 ## Security notes
 
@@ -149,8 +160,19 @@ middleware pipeline, against a private SQLite in-memory database. Covered:
 - **Login is rate limited** to 10 attempts per minute per IP (fixed window), returning `429`.
 - **CORS is explicit in production.** The wildcard is development-only; production serves only the
   origins listed in `Cors:AllowedOrigins`.
-- **Demo accounts are never seeded in production**, so a deployed instance cannot start with
-  `admin@shopdesk.local / Admin#12345`.
+- **A production database never holds a write account.** `Seed:Enabled` is ignored in Production.
+  The only seeding a production instance can opt into is `Seed:PublicDemo`, which writes a
+  read-only `Viewer` plus the sample catalogue and deletes any demo `Admin`/`Staff` account an older
+  build left behind. A public instance therefore cannot start with the development credentials.
+- **The public demo is read-only by construction.** Writes require the `WriteAccess` policy
+  (`Admin` or `Staff`); the seeded viewer holds neither, so every create/update/deactivate/cancel
+  answers `403` while reads keep working. Tested.
+- **Proxy-aware.** `X-Forwarded-For`/`X-Forwarded-Proto` are honoured and HSTS is sent in
+  production, so the app sees the real scheme behind the platform's TLS terminator.
+- **The API explorer is opt-in in production.** `Swagger:Enabled=true` turns it on; the default in
+  production is off.
+- **Registration does not confirm which addresses exist.** A duplicate email answers `409` with a
+  generic body.
 - **Stock cannot be oversold.** The decrement is a single conditional `UPDATE ... WHERE Stock >= n`
   inside a transaction, and four concurrent orders for the last unit leave exactly one winner (tested).
 - **Unexpected errors return RFC 7807 `ProblemDetails`** without stack traces.
@@ -201,25 +223,9 @@ docker run -p 8080:8080 -e Jwt__Key="a-production-secret-at-least-32-characters"
 
 ## Deploy on Render (free tier)
 
-### Live instance
-
-<https://shopdesk-api-c7xa.onrender.com> - Docker web service on Render's free plan, Oregon. Checked on 31 Dec 2026:
-
-```
-$ curl -s https://shopdesk-api-c7xa.onrender.com/health
-{"status":"ok","service":"shopdesk-api","utc":"2026-12-31T17:56:08.7091647+00:00"}
-$ curl -o /dev/null -w '%{http_code}\n' https://shopdesk-api-c7xa.onrender.com/swagger/index.html
-200
-```
-
-What the live instance does, and what it does not:
-
-- Free instances sleep after about 15 minutes idle, so the first request afterwards takes 30-50 seconds. That is Render, not the API.
-- The SQLite file is ephemeral: a redeploy resets the database to the seed data.
-- Registration is closed (`Auth__AllowSelfRegistration=false`) and demo accounts are never seeded in production, so the live instance has no account to log in with: `GET /api/products` answers `401` and `POST /api/auth/register` answers `400`. Run it locally (see Quick start) for the full authenticated flow.
-
-`render.yaml` describes a Docker web service with a generated JWT secret, the demo seed switched on
-and self-registration off, so a fresh deploy is usable immediately:
+`render.yaml` describes a Docker web service with a generated JWT secret, the **read-only** public
+demo seed switched on (`Seed__PublicDemo`), the API explorer enabled and self-registration off, so a
+fresh deploy is usable immediately and cannot be written to:
 
 ```bash
 # in the Render dashboard: New -> Blueprint -> pick this repository
@@ -227,6 +233,17 @@ and self-registration off, so a fresh deploy is usable immediately:
 
 Free instances sleep after inactivity and their disk is ephemeral, so the SQLite database resets on
 restart. That is acceptable for a demo because the seed runs at startup; a real shop needs a managed
+### Live instance
+
+<https://shopdesk-api-c7xa.onrender.com> - Docker web service on Render's free plan, Oregon, running the
+read-only public demo seed (`Seed__PublicDemo=true`, `Auth__AllowSelfRegistration=false`).
+
+What it serves: the viewer account from `DbSeeder.cs` signs in and can call every `GET`; every write
+answers `403`; no token answers `401`. Free instances sleep after about 15 minutes idle, so the first
+request afterwards takes 30-50 seconds, and the SQLite file is ephemeral, so a redeploy resets it to
+the seed.
+
+
 database and a persistent plan.
 
 ## Configuration
@@ -238,7 +255,9 @@ database and a persistent plan.
 | `Jwt:Key` | dev key in `appsettings.json` | **Must be replaced**; at least 32 characters |
 | `Jwt:ExpiryMinutes` | `60` | Token lifetime |
 | `Auth:AllowSelfRegistration` | `true` in development, `false` in production | Whether `POST /api/auth/register` is open |
-| `Seed:Enabled` | `true` outside production | Seed demo accounts and products |
+| `Seed:Enabled` | `true` outside production | Seed the demo accounts and products. **Ignored in Production.** |
+| `Seed:PublicDemo` | `false` | Production only: seed the read-only viewer and the catalogue, and remove any demo write account |
+| `Swagger:Enabled` | `false` in production | Serve `/swagger` in Production |
 | `Cors:AllowedOrigins` | empty | Origins allowed in production |
 
 ## Known advisories

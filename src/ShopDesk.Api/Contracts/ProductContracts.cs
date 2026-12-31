@@ -42,7 +42,9 @@ public class UpdateProductRequest
     [Range(0, 100_000)]
     public int LowStockThreshold { get; set; } = 5;
 
-    public bool IsActive { get; set; } = true;
+    // Activation is deliberately not part of a normal update: taking a product off the
+    // shelf is an admin decision with its own endpoints (POST /activate, /deactivate),
+    // not a field any editor can flip while renaming a product.
 }
 
 public record ProductResponse(
