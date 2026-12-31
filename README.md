@@ -226,12 +226,20 @@ database and a persistent plan.
 
 ## Known advisories
 
-`dotnet list package --vulnerable` reports **CVE-2025-6965** against
-`SQLitePCLRaw.lib.e_sqlite3` (transitive, via EF Core's SQLite provider). The advisory covers every
-published version up to 2.1.11 and **has no patched release**, so there is nothing to upgrade to. It is
-recorded rather than hidden: this API never opens a database file or SQL it did not create, which is
-the precondition the advisory needs, and a deployment that stores real data should move to PostgreSQL
-(the EF model is provider-agnostic; only the connection string and provider package change).
+`dotnet list package --vulnerable` used to report **CVE-2025-6965** against
+`SQLitePCLRaw.lib.e_sqlite3`, the native SQLite binary bundled by EF Core's SQLite provider. Every
+published version up to 2.1.11 is affected and **there is no patched release**, so there is nothing to
+upgrade to.
+
+The fix is to stop shipping that binary: the API references `Microsoft.EntityFrameworkCore.Sqlite.Core`
+plus `SQLitePCLRaw.provider.sqlite3` and uses the operating system's SQLite instead
+(`libsqlite3-0`, resolved at startup in `src/ShopDesk.Api/Data/SqliteProvider.cs`). The Docker runtime
+stage installs `libsqlite3-0`, and CI installs it before the tests run, so the tests exercise the same
+SQLite the container does. `dotnet list package --vulnerable --include-transitive` now reports nothing
+for either project.
+
+A deployment that stores real data should still move to PostgreSQL: the EF model is provider-agnostic,
+only the connection string and the provider package change.
 
 ## Roadmap
 
