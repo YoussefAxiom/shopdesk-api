@@ -224,6 +224,15 @@ database and a persistent plan.
 | `Seed:Enabled` | `true` outside production | Seed demo accounts and products |
 | `Cors:AllowedOrigins` | empty | Origins allowed in production |
 
+## Known advisories
+
+`dotnet list package --vulnerable` reports **CVE-2025-6965** against
+`SQLitePCLRaw.lib.e_sqlite3` (transitive, via EF Core's SQLite provider). The advisory covers every
+published version up to 2.1.11 and **has no patched release**, so there is nothing to upgrade to. It is
+recorded rather than hidden: this API never opens a database file or SQL it did not create, which is
+the precondition the advisory needs, and a deployment that stores real data should move to PostgreSQL
+(the EF model is provider-agnostic; only the connection string and provider package change).
+
 ## Roadmap
 
 - Refresh tokens and logout (current tokens simply expire)
