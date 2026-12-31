@@ -49,10 +49,13 @@ public class AuthController : ControllerBase
 
         if (await _db.Users.AnyAsync(u => u.Email == email, ct))
         {
+            // The status code tells an honest caller what happened; the body does not
+            // confirm which addresses exist, which would turn register into an
+            // account-enumeration oracle.
             return Problem(
                 statusCode: StatusCodes.Status409Conflict,
-                title: "Email already registered",
-                detail: $"An account for {email} already exists.");
+                title: "Email cannot be registered",
+                detail: "An account cannot be created with this email address. Sign in instead, or use a different address.");
         }
 
         var user = new AppUser

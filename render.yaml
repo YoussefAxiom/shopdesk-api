@@ -11,7 +11,12 @@ services:
         value: Production
       - key: Jwt__Key
         generateValue: true
-      - key: Seed__Enabled
+      # A public demo may seed a read-only viewer and the sample catalogue.
+      # Seed:Enabled is ignored in Production on purpose: it would create write accounts.
+      - key: Seed__PublicDemo
+        value: "true"
+      # The demo exists to be explored, so the API explorer is explicitly enabled.
+      - key: Swagger__Enabled
         value: "true"
       - key: Auth__AllowSelfRegistration
         value: "false"

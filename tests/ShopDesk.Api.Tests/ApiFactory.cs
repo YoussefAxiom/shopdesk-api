@@ -63,6 +63,9 @@ internal static class TestSupport
     internal static async Task<HttpClient> AsStaffAsync(this ApiFactory factory) =>
         await factory.AuthenticatedAsync(DbSeeder.StaffEmail, DbSeeder.StaffPassword);
 
+    internal static async Task<HttpClient> AsViewerAsync(this ApiFactory factory) =>
+        await factory.AuthenticatedAsync(DbSeeder.ViewerEmail, DbSeeder.ViewerPassword);
+
     internal static async Task<HttpClient> AuthenticatedAsync(this ApiFactory factory, string email, string password)
     {
         var client = factory.CreateClient();

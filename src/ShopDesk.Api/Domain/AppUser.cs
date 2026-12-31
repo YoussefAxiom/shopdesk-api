@@ -14,4 +14,13 @@ public static class Roles
 {
     public const string Admin = "Admin";
     public const string Staff = "Staff";
+
+    /// <summary>
+    /// Read-only account. It can call every GET endpoint and nothing else, which is
+    /// the only kind of account a public demo deployment is allowed to seed.
+    /// </summary>
+    public const string Viewer = "Viewer";
+
+    /// <summary>Roles allowed to change data: products, stock and orders.</summary>
+    public const string WriteRoles = Admin + "," + Staff;
 }

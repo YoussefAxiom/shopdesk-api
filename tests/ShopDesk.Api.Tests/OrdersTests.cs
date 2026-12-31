@@ -103,6 +103,27 @@ public class OrdersTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Concurrent_cancellations_return_the_stock_to_the_shelf_once()
+    {
+        var client = await _factory.AsStaffAsync();
+        var product = await client.CreateProductAsync(price: 10m, stock: 10);
+
+        var created = await (await client.PostAsJsonAsync("/api/orders", NewOrder((product.Id, 4))))
+            .Content.ReadFromJsonAsync<OrderResponse>(TestSupport.Json);
+
+        var attempts = Enumerable.Range(0, 4).Select(_ => client.PatchAsJsonAsync(
+            $"/api/orders/{created!.Id}/status", new ChangeOrderStatusRequest { Status = "Cancelled" })).ToArray();
+
+        var responses = await Task.WhenAll(attempts);
+
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(3, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+
+        var refreshed = await client.GetFromJsonAsync<ProductResponse>($"/api/products/{product.Id}", TestSupport.Json);
+        Assert.Equal(10, refreshed!.StockQuantity);
+    }
+
+    [Fact]
     public async Task An_order_can_move_pending_to_paid_to_shipped()
     {
         var client = await _factory.AsStaffAsync();

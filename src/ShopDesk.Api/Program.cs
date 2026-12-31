@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -68,6 +69,22 @@ builder.Services
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", policy => policy.RequireRole(Roles.Admin));
+
+    // Anything that changes data needs a write role. A Viewer token passes
+    // [Authorize] for reads and gets 403 here, which is what keeps a public demo
+    // account from touching stock or orders.
+    options.AddPolicy("WriteAccess", policy => policy.RequireRole(Roles.Admin, Roles.Staff));
+});
+
+// Render (and most container platforms) terminate TLS in front of the app, so the
+// scheme and client IP only arrive in X-Forwarded-* headers. Without this the app
+// thinks every request is plain HTTP from the proxy, which breaks HSTS, secure
+// cookies and the per-IP rate limiter.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
 });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
@@ -132,21 +149,49 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
 
-    // Demo accounts and a sample catalogue never belong in a production database.
-    // A deliberately public demo instance opts in with Seed__Enabled=true.
-    var seedDemoData = builder.Configuration.GetValue("Seed:Enabled", !isProduction);
-    if (seedDemoData)
+    // Demo data never belongs in a production database, and a production database
+    // never holds a write account. Seed:Enabled is honoured outside production only;
+    // a deliberately public demo opts in with Seed:PublicDemo, which seeds a
+    // read-only viewer plus the sample catalogue and nothing else.
+    var seedMode = SeedMode.None;
+    if (isProduction)
     {
-        await DbSeeder.SeedAsync(db);
+        if (builder.Configuration.GetValue("Seed:PublicDemo", false))
+        {
+            seedMode = SeedMode.PublicDemo;
+        }
+    }
+    else if (builder.Configuration.GetValue("Seed:Enabled", true))
+    {
+        seedMode = SeedMode.Development;
+    }
+
+    if (seedMode != SeedMode.None)
+    {
+        await DbSeeder.SeedAsync(db, seedMode);
     }
 }
 
-app.UseSwagger();
-app.UseSwaggerUI(options =>
+// Forwarded headers first: everything downstream (HSTS, rate limiting, logging)
+// should see the real scheme and client address.
+app.UseForwardedHeaders();
+
+if (isProduction)
 {
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "ShopDesk API v1");
-    options.DocumentTitle = "ShopDesk API";
-});
+    app.UseHsts();
+}
+
+// The API explorer is a development convenience. A public demo can still opt in
+// explicitly with Swagger:Enabled=true; anything else stays closed in production.
+if (!isProduction || builder.Configuration.GetValue("Swagger:Enabled", false))
+{
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "ShopDesk API v1");
+        options.DocumentTitle = "ShopDesk API";
+    });
+}
 
 app.UseExceptionHandler();
 app.UseCors();
