@@ -13,37 +13,68 @@ using ShopDesk.Api.Data;
 namespace ShopDesk.Api.Tests;
 
 /// <summary>
-/// Boots the real API pipeline against a private in-memory SQLite database, so every
-/// test exercises the same middleware, auth and EF configuration as production.
+/// Boots the real API pipeline against a private SQLite database, so every test
+/// exercises the same middleware, auth and EF configuration as production.
 /// </summary>
+/// <remarks>
+/// The database is a real file in WAL mode rather than a shared in-memory connection.
+/// Two requests that write at the same time need to serialise the way a deployed SQLite
+/// database does - the second writer waits for the first, then sees its committed row -
+/// and a single shared in-memory connection cannot do that: it answers "database is
+/// locked" instead, which made the concurrency tests fail for a reason production never
+/// has.
+/// </remarks>
 public class ApiFactory : WebApplicationFactory<Program>
 {
-    private readonly SqliteConnection _connection = new("DataSource=:memory:");
+    private readonly string _databasePath =
+        Path.Combine(Path.GetTempPath(), $"shopdesk-tests-{Guid.NewGuid():N}.db");
+
+    private string ConnectionString => $"Data Source={_databasePath};Default Timeout=30";
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+
+        EnableWal();
 
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<AppDbContext>();
 
-            if (_connection.State != System.Data.ConnectionState.Open)
-            {
-                _connection.Open();
-            }
-
-            services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
+            services.AddDbContext<AppDbContext>(options => options.UseSqlite(ConnectionString));
         });
+    }
+
+    /// <summary>WAL is a property of the file, so it is set once before the app opens it.</summary>
+    private void EnableWal()
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode=WAL;";
+        command.ExecuteNonQuery();
     }
 
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
+        if (!disposing)
         {
-            _connection.Dispose();
+            return;
+        }
+
+        SqliteConnection.ClearAllPools();
+        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+        {
+            try
+            {
+                File.Delete(_databasePath + suffix);
+            }
+            catch (IOException)
+            {
+                // A leftover temp file is not worth failing a test run over.
+            }
         }
     }
 }
