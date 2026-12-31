@@ -233,6 +233,17 @@ fresh deploy is usable immediately and cannot be written to:
 
 Free instances sleep after inactivity and their disk is ephemeral, so the SQLite database resets on
 restart. That is acceptable for a demo because the seed runs at startup; a real shop needs a managed
+### Live instance
+
+<https://shopdesk-api-c7xa.onrender.com> - Docker web service on Render's free plan, Oregon, running the
+read-only public demo seed (`Seed__PublicDemo=true`, `Auth__AllowSelfRegistration=false`).
+
+What it serves: the viewer account from `DbSeeder.cs` signs in and can call every `GET`; every write
+answers `403`; no token answers `401`. Free instances sleep after about 15 minutes idle, so the first
+request afterwards takes 30-50 seconds, and the SQLite file is ephemeral, so a redeploy resets it to
+the seed.
+
+
 database and a persistent plan.
 
 ## Configuration
