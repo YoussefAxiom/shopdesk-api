@@ -201,6 +201,23 @@ docker run -p 8080:8080 -e Jwt__Key="a-production-secret-at-least-32-characters"
 
 ## Deploy on Render (free tier)
 
+### Live instance
+
+<https://shopdesk-api-c7xa.onrender.com> - Docker web service on Render's free plan, Oregon. Checked on 31 Dec 2026:
+
+```
+$ curl -s https://shopdesk-api-c7xa.onrender.com/health
+{"status":"ok","service":"shopdesk-api","utc":"2026-12-31T17:56:08.7091647+00:00"}
+$ curl -o /dev/null -w '%{http_code}\n' https://shopdesk-api-c7xa.onrender.com/swagger/index.html
+200
+```
+
+What the live instance does, and what it does not:
+
+- Free instances sleep after about 15 minutes idle, so the first request afterwards takes 30-50 seconds. That is Render, not the API.
+- The SQLite file is ephemeral: a redeploy resets the database to the seed data.
+- Registration is closed (`Auth__AllowSelfRegistration=false`) and demo accounts are never seeded in production, so the live instance has no account to log in with: `GET /api/products` answers `401` and `POST /api/auth/register` answers `400`. Run it locally (see Quick start) for the full authenticated flow.
+
 `render.yaml` describes a Docker web service with a generated JWT secret, the demo seed switched on
 and self-registration off, so a fresh deploy is usable immediately:
 
